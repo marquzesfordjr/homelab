@@ -1,0 +1,19 @@
+all:
+  children:
+    control:
+      hosts:
+        ansible-01:
+          ansible_host: 10.20.0.100
+
+    lxc:
+      hosts:
+        adguard-backup:
+          ansible_host: 10.20.0.51
+    raspberry:
+      hosts:
+        pi:
+          ansible_become: true
+          ansible_host: 10.20.0.50
+          ansible_user: admin
+  vars:
+    ansible_user: root
