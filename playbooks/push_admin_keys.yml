@@ -2,7 +2,6 @@
 - name: Push admin SSH public keys to all hosts (authoritative)
   hosts: "all:!homeassistant"
   become: true
-  serial: 1                       # one host at a time, so a bad list stops early
   vars:
     key_user: "{{ ansible_user | default('root') }}"
     admin_ssh_keys:
