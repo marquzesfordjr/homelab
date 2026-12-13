@@ -1,0 +1,26 @@
+---
+- name: Install Netdata
+  hosts: "{{ netdata_target | default('proxmox') }}"
+  become: true
+  tasks:
+    - name: Run kickstart installer
+      ansible.builtin.shell: |
+        curl -fsSL https://get.netdata.cloud/kickstart.sh -o /tmp/netdata-kickstart.sh
+        sh /tmp/netdata-kickstart.sh --non-interactive --stable-channel --disable-telemetry
+      args:
+        creates: /usr/sbin/netdata
+
+    - name: Restrict dashboard to your LAN ranges
+      ansible.builtin.copy:
+        dest: /etc/netdata/netdata.conf
+        mode: "0644"
+        content: |
+          [web]
+              allow connections from = localhost 10.10.0.* 10.20.0.* 10.40.0.*
+      notify: Restart netdata
+
+  handlers:
+    - name: Restart netdata
+      ansible.builtin.service:
+        name: netdata
+        state: restarted

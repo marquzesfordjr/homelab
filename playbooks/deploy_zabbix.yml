@@ -1,0 +1,69 @@
+---
+- name: Deploy Zabbix (server, web, PostgreSQL)
+  hosts: zabbix
+  become: true
+  tasks:
+    - name: Install Docker
+      ansible.builtin.shell: curl -fsSL https://get.docker.com | sh
+      args:
+        creates: /usr/bin/docker
+
+    - name: Create app directory
+      ansible.builtin.file:
+        path: /opt/zabbix
+        state: directory
+        mode: "0750"
+
+    - name: Generate DB password once
+      ansible.builtin.shell: |
+        echo "DB_PASSWORD=$(openssl rand -hex 16)" > /opt/zabbix/.env
+        chmod 600 /opt/zabbix/.env
+      args:
+        creates: /opt/zabbix/.env
+
+    - name: Write compose file
+      ansible.builtin.copy:
+        dest: /opt/zabbix/docker-compose.yml
+        mode: "0640"
+        content: |
+          services:
+            postgres:
+              image: postgres:16-alpine
+              restart: unless-stopped
+              environment:
+                POSTGRES_USER: zabbix
+                POSTGRES_PASSWORD: ${DB_PASSWORD}
+                POSTGRES_DB: zabbix
+              volumes:
+                - pgdata:/var/lib/postgresql/data
+            zabbix-server:
+              image: zabbix/zabbix-server-pgsql:alpine-8.0-latest
+              restart: unless-stopped
+              depends_on: [postgres]
+              environment:
+                DB_SERVER_HOST: postgres
+                POSTGRES_USER: zabbix
+                POSTGRES_PASSWORD: ${DB_PASSWORD}
+                POSTGRES_DB: zabbix
+              ports:
+                - "10051:10051"
+            zabbix-web:
+              image: zabbix/zabbix-web-nginx-pgsql:alpine-8.0-latest
+              restart: unless-stopped
+              depends_on: [postgres, zabbix-server]
+              environment:
+                ZBX_SERVER_HOST: zabbix-server
+                DB_SERVER_HOST: postgres
+                POSTGRES_USER: zabbix
+                POSTGRES_PASSWORD: ${DB_PASSWORD}
+                POSTGRES_DB: zabbix
+                PHP_TZ: America/New_York
+              ports:
+                - "8080:8080"
+          volumes:
+            pgdata:
+
+    - name: Start stack
+      ansible.builtin.command: docker compose up -d
+      args:
+        chdir: /opt/zabbix

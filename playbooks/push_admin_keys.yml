@@ -1,14 +1,49 @@
 ---
-- name: Push admin SSH public keys to all hosts
+- name: Push admin SSH public keys to all hosts (authoritative)
   hosts: "all:!homeassistant"
   become: true
+  serial: 1                       # one host at a time, so a bad list stops early
   vars:
+    key_user: "{{ ansible_user | default('root') }}"
     admin_ssh_keys:
-      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFj5+V/pzEC/wZsGpmxd2VfDNLQnjQXc8ds7dhsjiH80 macbook"
-  tasks:
-    - name: Authorize admin keys
-      authorized_key:
-        user: "{{ ansible_user }}"
-        key: "{{ item }}"
-        state: present
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKFCb7ObqxlueXA6UAWT3/HJzaZAJLOnsI92FZlxaEkG marquzes-macbook-2026"
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL4+kPTzIwsNkph/+OLyzyx/enk4fllGRmZVVC+d5JWD marquzes@DESKTOP-QV1BM7J"
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIACB3zcXXhp66RvqHj6vOPvPrIEm4Sj3dA9n34NhMwM8 semaphore-ansible"
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP2N/jEZDi/j5yzWmj+tQWmLGo1OPNgGDft44JYMbClK nessus-scan"
+  pre_tasks:
+    - name: Every key must be a well-formed ed25519 key (68-char blob)
+      ansible.builtin.assert:
+        that:
+          - item.split()[0] == 'ssh-ed25519'
+          - item.split()[1] | length == 68
+        fail_msg: "Malformed key, refusing to push: {{ item }}"
       loop: "{{ admin_ssh_keys }}"
+      run_once: true
+
+    - name: Refuse to run without the Semaphore/Ansible key
+      ansible.builtin.assert:
+        that:
+          - admin_ssh_keys | select('search', 'semaphore-ansible') | list | length == 1
+      run_once: true
+
+  tasks:
+    - name: Back up current authorized_keys
+      ansible.builtin.copy:
+        src: "{{ '/root' if key_user == 'root' else '/home/' ~ key_user }}/.ssh/authorized_keys"
+        dest: "{{ '/root' if key_user == 'root' else '/home/' ~ key_user }}/.ssh/authorized_keys.bak"
+        remote_src: true
+        follow: true
+        mode: "0600"
+      failed_when: false
+
+    - name: Make authorized_keys exactly this list
+      ansible.posix.authorized_key:
+        user: "{{ key_user }}"
+        key: "{{ admin_ssh_keys | join('\n') }}"
+        exclusive: true
+        follow: true
+        manage_dir: true
+        state: present
+
+    - name: Confirm the host is still reachable
+      ansible.builtin.ping:
