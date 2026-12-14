@@ -1,0 +1,84 @@
+---
+- name: Deploy Frigate NVR
+  hosts: frigate
+  become: true
+  tasks:
+    - name: Install Docker
+      ansible.builtin.shell: curl -fsSL https://get.docker.com | sh
+      args:
+        creates: /usr/bin/docker
+
+    - name: Create directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [/opt/frigate, /opt/frigate/config, /opt/frigate/media]
+
+    - name: Frigate config
+      ansible.builtin.copy:
+        dest: /opt/frigate/config/config.yml
+        force: false          # Frigate edits this file itself, so don't overwrite it on reruns
+        content: |
+          mqtt:
+            enabled: false
+          detectors:
+            ov:
+              type: openvino
+              device: GPU
+          model:
+            width: 300
+            height: 300
+            input_tensor: nhwc
+            input_pixel_format: bgr
+            path: /openvino-model/ssdlite_mobilenet_v2.xml
+            labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+          ffmpeg:
+            hwaccel_args: preset-vaapi
+          go2rtc:
+            streams:
+              usbcam: ffmpeg:device?video=/dev/video0&input_format=mjpeg&video_size=1280x720&framerate=15#video=h264
+          cameras:
+            usb_cam:
+              ffmpeg:
+                inputs:
+                  - path: rtsp://127.0.0.1:8554/usbcam
+                    input_args: preset-rtsp-restream
+                    roles: [detect, record]
+              detect:
+                width: 1280
+                height: 720
+                fps: 5
+          record:
+            enabled: true
+            retain:
+              days: 3
+              mode: motion
+          objects:
+            track: [person]
+
+    - name: Compose file
+      ansible.builtin.copy:
+        dest: /opt/frigate/docker-compose.yml
+        content: |
+          services:
+            frigate:
+              image: ghcr.io/blakeblackshear/frigate:stable
+              container_name: frigate
+              restart: unless-stopped
+              shm_size: 256mb
+              devices:
+                - /dev/video0:/dev/video0
+                - /dev/dri/renderD128:/dev/dri/renderD128
+              volumes:
+                - /opt/frigate/config:/config
+                - /opt/frigate/media:/media/frigate
+                - /etc/localtime:/etc/localtime:ro
+              ports:
+                - "5000:5000"
+                - "8554:8554"
+
+    - name: Start Frigate
+      ansible.builtin.command: docker compose up -d
+      args:
+        chdir: /opt/frigate
