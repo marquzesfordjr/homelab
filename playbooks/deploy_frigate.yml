@@ -3,9 +3,16 @@
   hosts: frigate
   become: true
   tasks:
+    - name: Install prerequisites
+      ansible.builtin.apt:
+        name: [curl, ca-certificates]
+        update_cache: true
+        state: present
+
     - name: Install Docker
-      ansible.builtin.shell: curl -fsSL https://get.docker.com | sh
+      ansible.builtin.shell: set -o pipefail && curl -fsSL https://get.docker.com | sh
       args:
+        executable: /bin/bash
         creates: /usr/bin/docker
 
     - name: Create directories
@@ -13,7 +20,10 @@
         path: "{{ item }}"
         state: directory
         mode: "0755"
-      loop: [/opt/frigate, /opt/frigate/config, /opt/frigate/media]
+      loop:
+        - /opt/frigate
+        - /opt/frigate/config
+        - /opt/frigate/media
 
     - name: Frigate config
       ansible.builtin.copy:

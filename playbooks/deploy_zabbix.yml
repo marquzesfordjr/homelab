@@ -1,30 +1,38 @@
 ---
-- name: Deploy Zabbix (server, web, PostgreSQL)
+- name: Deploy Zabbix (server + web + postgres)
   hosts: zabbix
   become: true
   tasks:
+    - name: Install prerequisites
+      ansible.builtin.apt:
+        name: [curl, ca-certificates, openssl]
+        update_cache: true
+        state: present
+
     - name: Install Docker
-      ansible.builtin.shell: curl -fsSL https://get.docker.com | sh
+      ansible.builtin.shell: set -o pipefail && curl -fsSL https://get.docker.com | sh
       args:
+        executable: /bin/bash
         creates: /usr/bin/docker
 
-    - name: Create app directory
+    - name: Create directory
       ansible.builtin.file:
         path: /opt/zabbix
         state: directory
-        mode: "0750"
+        mode: "0755"
 
-    - name: Generate DB password once
+    - name: Generate the database password once
       ansible.builtin.shell: |
+        set -o pipefail
         echo "DB_PASSWORD=$(openssl rand -hex 16)" > /opt/zabbix/.env
         chmod 600 /opt/zabbix/.env
       args:
+        executable: /bin/bash
         creates: /opt/zabbix/.env
 
-    - name: Write compose file
+    - name: Compose file
       ansible.builtin.copy:
         dest: /opt/zabbix/docker-compose.yml
-        mode: "0640"
         content: |
           services:
             postgres:
@@ -36,6 +44,7 @@
                 POSTGRES_DB: zabbix
               volumes:
                 - pgdata:/var/lib/postgresql/data
+
             zabbix-server:
               image: zabbix/zabbix-server-pgsql:alpine-8.0-latest
               restart: unless-stopped
@@ -47,6 +56,7 @@
                 POSTGRES_DB: zabbix
               ports:
                 - "10051:10051"
+
             zabbix-web:
               image: zabbix/zabbix-web-nginx-pgsql:alpine-8.0-latest
               restart: unless-stopped
@@ -60,10 +70,11 @@
                 PHP_TZ: America/New_York
               ports:
                 - "8080:8080"
+
           volumes:
             pgdata:
 
-    - name: Start stack
+    - name: Start Zabbix
       ansible.builtin.command: docker compose up -d
       args:
         chdir: /opt/zabbix

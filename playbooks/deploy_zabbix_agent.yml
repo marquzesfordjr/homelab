@@ -1,0 +1,51 @@
+---
+- name: Deploy Zabbix agent2 (active mode)
+  hosts: "all:!homeassistant"
+  become: true
+  vars:
+    zabbix_server: 10.20.0.212
+    zabbix_release_url: "https://repo.zabbix.com/zabbix/8.0/release/debian/pool/main/z/zabbix-release/zabbix-release_latest+debian{{ ansible_facts['distribution_major_version'] }}_all.deb"
+  tasks:
+    - name: Install curl
+      ansible.builtin.apt:
+        name: [curl, ca-certificates]
+        state: present
+
+    - name: Download Zabbix repo package
+      ansible.builtin.command: >
+        curl -4 -fsSL --retry 5 --retry-delay 3 --retry-all-errors
+        -o /tmp/zabbix-release.deb {{ zabbix_release_url }}
+      changed_when: false
+
+    - name: Install Zabbix repo package
+      ansible.builtin.apt:
+        deb: /tmp/zabbix-release.deb
+
+    - name: Install agent2
+      ansible.builtin.apt:
+        name: zabbix-agent2
+        update_cache: true
+        state: present
+
+    - name: Configure agent2
+      ansible.builtin.copy:
+        dest: /etc/zabbix/zabbix_agent2.d/homelab.conf
+        mode: "0644"
+        content: |
+          Server={{ zabbix_server }}
+          ServerActive={{ zabbix_server }}
+          Hostname={{ inventory_hostname }}
+          HostMetadata=linux
+      notify: Restart agent2
+
+    - name: Enable and start agent2
+      ansible.builtin.systemd:
+        name: zabbix-agent2
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart agent2
+      ansible.builtin.systemd:
+        name: zabbix-agent2
+        state: restarted

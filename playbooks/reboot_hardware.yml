@@ -1,0 +1,53 @@
+---
+- name: Safety check
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert:
+        that: do_reboot | default(false) | bool
+        fail_msg: "Pass -e do_reboot=true to confirm. This reboots the Pi and the Proxmox nodes."
+
+# 1. Pi
+- name: Reboot the Pi
+  hosts: pi
+  become: true
+  tasks:
+    - ansible.builtin.reboot:
+        reboot_timeout: 300
+
+# 2. Proxmox nodes, one at a time, never the controller's node here
+- name: Reboot Proxmox nodes (except the controller's)
+  hosts: "proxmox:!pbs:!{{ controller_node | default('pxm01') }}"
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Cluster must be quorate before touching this node
+      ansible.builtin.shell: pvecm status | grep -q 'Quorate:.*Yes'
+      changed_when: false
+
+    - name: Reboot
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+
+    - name: Wait for quorum again
+      ansible.builtin.shell: pvecm status | grep -q 'Quorate:.*Yes'
+      register: q
+      until: q.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Give autostart guests time to come up
+      ansible.builtin.pause:
+        seconds: 90
+
+# 3. The controller's own node goes last, fire and forget
+- name: Reboot the controller's node
+  hosts: "{{ controller_node | default('pxm01') }}"
+  become: true
+  tasks:
+    - name: Schedule the reboot and let the play end
+      ansible.builtin.shell: "sleep 5 && systemctl reboot"
+      async: 1
+      poll: 0
